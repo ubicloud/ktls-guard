@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"time"
 
 	"github.com/cilium/ebpf"
 	"github.com/cilium/ebpf/link"
@@ -148,10 +149,15 @@ func SelfTest() error {
 	}
 }
 
-// Detach removes the pinned link, which removes the attachment, and the
-// counters.
+// Detach removes the pinned link and the counters, and returns once the
+// guard is no longer in force. The kernel releases a link whose pin is
+// removed only when the pin's inode is freed, after an RCU grace period,
+// so it detaches the link first where the kernel can, and then waits.
 func Detach() error {
 	if l, err := link.LoadPinnedLink(linkPin, nil); err == nil {
+		// Tracing links may not support BPF_LINK_DETACH; the wait below
+		// covers those.
+		l.Detach()
 		l.Unpin()
 		l.Close()
 	} else if !errors.Is(err, os.ErrNotExist) {
@@ -160,7 +166,24 @@ func Detach() error {
 	if err := os.RemoveAll(PinDir); err != nil {
 		return fmt.Errorf("remove %s: %w", PinDir, err)
 	}
-	return nil
+	return waitGone(detachTimeout)
+}
+
+const detachTimeout = 10 * time.Second
+
+// waitGone waits until SelfTest finds no guard in force. A guard that stays
+// is held by a link outside PinDir, such as one another process holds open.
+func waitGone(timeout time.Duration) error {
+	deadline := time.Now().Add(timeout)
+	for {
+		if SelfTest() != nil {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("a guard is still in force %v after detach; another link holds it", timeout)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
 }
 
 // Drift reports why the guard is not in force, or "" when it is.
