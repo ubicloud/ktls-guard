@@ -1,0 +1,7 @@
+# build outputs
+/ktls-guard
+*.o
+/dist/
+/test/ulptest
+/test/ulptest32
+/test/uringtest

@@ -1,0 +1,30 @@
+version: 2
+
+before:
+  hooks:
+    # The BPF object is embedded, so it must exist before the Go build. It
+    # is architecture independent, so one build serves both binaries.
+    - make ktls_guard.bpf.o
+
+builds:
+  - env:
+      - CGO_ENABLED=0
+    goos:
+      - linux
+    goarch:
+      - amd64
+      - arm64
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w -X main.version={{ .Version }}
+
+archives:
+  - name_template: >-
+      {{ .ProjectName }}_
+      {{- title .Os }}_
+      {{- if eq .Arch "amd64" }}x86_64
+      {{- else }}{{ .Arch }}{{ end }}
+
+checksum:
+  name_template: checksums.txt
