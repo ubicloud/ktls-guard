@@ -5,3 +5,4 @@
 /test/ulptest
 /test/ulptest32
 /test/uringtest
+/test/sockcalltest

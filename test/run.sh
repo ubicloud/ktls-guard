@@ -6,7 +6,7 @@
 # Used by guest.sh inside the QEMU rig, and directly by CI.
 #
 #   sudo test/run.sh
-# The 32-bit probe is skipped when it was not built (needs gcc-multilib).
+# A 32-bit probe is skipped when it was not built.
 set -u
 DIR=$(cd "$(dirname "$0")" && pwd)
 export PATH="$DIR:$DIR/..:$PATH"
@@ -38,6 +38,11 @@ if [ -x "$DIR/ulptest32" ]; then
   HAVE32=1
   reachable "no guard, 32-bit" "$(ulptest32 65534)"
 fi
+HAVESC=
+if [ -x "$DIR/sockcalltest" ]; then
+  HAVESC=1
+  reachable "no guard, socketcall" "$(sockcalltest 65534)"
+fi
 # io_uring setsockopt appeared in 6.7; older kernels print "unsupported".
 URING=$(uringtest 65534)
 echo "INFO: io_uring without guard: $URING"
@@ -48,6 +53,7 @@ check "verify after apply" ok "$(ktls-guard verify >/dev/null 2>&1 && echo ok)"
 
 check "guard, 64-bit unprivileged" "ulp=EPERM tx=EPERM" "$(ulptest 65534)"
 [ -n "$HAVE32" ] && check "guard, 32-bit unprivileged" "ulp=EPERM tx=EPERM" "$(ulptest32 65534)"
+[ -n "$HAVESC" ] && check "guard, socketcall" "ulp=EPERM tx=EPERM" "$(sockcalltest 65534)"
 check "guard, 64-bit root" "ulp=EPERM tx=EPERM" "$(ulptest)"
 if [ "$URING" = "ulp=ok" ]; then
   check "guard, io_uring" "ulp=EPERM" "$(uringtest 65534)"
@@ -55,6 +61,7 @@ fi
 ktls-guard counters
 EXPECT_ULP=2
 [ -n "$HAVE32" ] && EXPECT_ULP=$((EXPECT_ULP + 1))
+[ -n "$HAVESC" ] && EXPECT_ULP=$((EXPECT_ULP + 1))
 [ "$URING" = "ulp=ok" ] && EXPECT_ULP=$((EXPECT_ULP + 1))
 
 # Re-apply keeps the guard in force and carries the counters over.
