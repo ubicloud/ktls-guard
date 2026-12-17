@@ -2,7 +2,7 @@
 
 Refuses kernel TLS (kTLS) to every process on a host, as a mitigation for
 page-cache-write bugs in kTLS (CVE-2026-145930, "Dirty Wrap") on kernels
-that are not patched yet. Ubicloud hosts do not use kTLS.
+that are not patched yet.
 
 This repository builds one static binary per architecture, `ktls-guard`,
 which embeds the BPF object and loads it. A release tag publishes the
@@ -20,9 +20,31 @@ cached `/bin/su` gives root. From a container, it gives host root where the
 host has the `tls` module loaded. The change is only in memory, so checks of
 the file on disk do not see it.
 
-The fix is in the stable kernels released on December 14, 2026: 6.1.195,
-6.6.165, 6.12.122, 6.18.68, 7.3.9, and in 7.4. A host stays exposed until it
-runs one of them.
+A host stays exposed until it runs a fixed kernel. Upstream, the fix is in
+the stable releases of December 14, 2026, and in 7.4:
+
+| branch   | first fixed |
+|----------|-------------|
+| 6.1.y    | 6.1.195     |
+| 6.6.y    | 6.6.165     |
+| 6.12.y   | 6.12.122    |
+| 6.18.y   | 6.18.68     |
+| 7.3.y    | 7.3.9       |
+| mainline | 7.4         |
+
+Status in the distributions on 17 December 2026, from their archives:
+
+| distribution | fixed                         | affected                                           |
+|--------------|-------------------------------|----------------------------------------------------|
+| Debian 13    | 6.12.122-1 (trixie-security)  | 6.12.117-1 (trixie) and older                      |
+| Debian 12    | 6.1.195-1 (bookworm-security) | 6.1.194-1 and older; 6.12.95-1~bpo12+1 (backports) |
+| Ubuntu 22.04 | none published                | 5.15.0-208; HWE 6.8.0-149, 6.8.0-151 (-proposed)   |
+| Ubuntu 24.04 | none published                | 6.8.0-155; HWE 7.0.0-44                            |
+| Ubuntu 26.04 | none published                | 7.0.0-48, 7.0.0-57 (-proposed)                     |
+
+The Debian security packages carry the fixed upstream releases. Their
+changelogs do not name the CVE. Debian 12 reports the ABI in `uname -r`
+(`6.1.0-59-amd64` for 6.1.195-1), and the package version in `uname -v`.
 
 ## What the program does
 
@@ -40,11 +62,17 @@ Everything else passes. The hook does not get `optval`, so all upper layer
 protocols are refused, not only `tls`. The others (`espintcp`, `smc`) are
 not in use on Ubicloud hosts either.
 
+Every setsockopt path calls this hook before the protocol code:
+
+| path                                         | verified by                         |
+|----------------------------------------------|-------------------------------------|
+| native syscall                               | QEMU                                |
+| 32-bit compat syscall                        | QEMU (i386 on x86_64, arm on arm64) |
+| `socketcall()`                               | QEMU (i386 on x86_64)               |
+| io_uring `SOCKET_URING_OP_SETSOCKOPT` (6.7+) | QEMU                                |
+
 Why this hook:
 
-- Every setsockopt path calls it before the protocol code: the native
-  syscall, the 32-bit compat syscall, `socketcall()`, and io_uring
-  `SOCKET_URING_OP_SETSOCKOPT` (6.7+).
 - The verifier lets `fmod_ret` attach to any `security_*` function, so this
   works whether or not `bpf` is in the boot-time LSM list. Ubuntu 22.04 and
   24.04 do not list it, so an `lsm/` program would need a reboot.
@@ -90,23 +118,24 @@ survives a reboot, so whatever installs this must run `apply` at boot.
 Needs BPF trampolines: x86_64 from 5.5, arm64 from 6.0. The rig in
 **Testing** has passed on these kernels, with and without
 `lockdown=integrity` (what Secure Boot enforces), from an unprivileged user
-with `tls` loaded, through the 64-bit and 32-bit syscalls and io_uring:
+with `tls` loaded, through each path in the table above:
 
-| distribution | x86_64                    | arm64     |
-|--------------|---------------------------|-----------|
-| Ubuntu 22.04 | 5.15.0-208, 6.8.0-149 HWE |           |
-| Ubuntu 24.04 | 6.8.0-155                 | 6.8.0-155 |
-| Ubuntu 26.04 | 7.0.0-48                  |           |
-| Debian 13    | 6.12.117                  | 6.12.117  |
+| distribution | x86_64                    | arm64              |
+|--------------|---------------------------|--------------------|
+| Ubuntu 22.04 | 5.15.0-208, 6.8.0-149 HWE |                    |
+| Ubuntu 24.04 | 6.8.0-155                 | 6.8.0-155          |
+| Ubuntu 26.04 | 7.0.0-48                  |                    |
+| Debian 13    | 6.12.117, 6.12.122        | 6.12.117, 6.12.122 |
 
 ## Files
 
 - `bpf/ktls_guard.bpf.c` — the program. It needs no `vmlinux.h`.
 - `guard.go` — load, attach, self-test, verify, counters, detach.
 - `main.go` — the command line.
-- `test/run.sh` — the rig, run on the machine's own kernel.
+- `test/run.sh` — the rig, run on the machine's kernel.
 - `test/qemu.sh`, `test/guest.sh` — run the rig on another kernel.
-- `test/ulptest.c`, `test/uringtest.c` — the probes the rig runs.
+- `test/ulptest.c`, `test/uringtest.c`, `test/sockcalltest.c` — the probes
+  the rig runs.
 - `.github/workflows/ci.yml` — build, unit tests, and the rig on Ubicloud
   runners (Ubuntu 22.04, 24.04, 26.04, and arm64).
 - `.github/workflows/release.yml` — build and publish on a tag.
@@ -170,11 +199,21 @@ gh release download v0.1.0 -p checksums.txt -O - | diff - dist/checksums.txt
 ## Testing
 
 `test/run.sh` runs the first steps of a kTLS exploit as uid 65534: it sets
-`TCP_ULP` "tls" and `TLS_TX` through the 64-bit syscall, the 32-bit compat
-syscall, and io_uring. It does this without the guard, with it, after a
-re-apply, and after detach. It needs root, the `tls` module loaded, and the
-probes from `make -C test`. The 32-bit probe is built on x86_64 only, with
-`gcc-multilib`.
+`TCP_ULP` "tls" and `TLS_TX` through each setsockopt path. It does this:
+
+- without the guard
+- with it
+- after a re-apply
+- after detach
+
+It needs root, the `tls` module loaded, and the probes from `make -C test`:
+
+| probe          | path                  | built                                        |
+|----------------|-----------------------|----------------------------------------------|
+| `ulptest`      | native syscall        | everywhere                                   |
+| `ulptest32`    | 32-bit compat syscall | x86_64, with `gcc-multilib`                  |
+| `sockcalltest` | `socketcall()`        | x86_64, freestanding, no `gcc-multilib`      |
+| `uringtest`    | io_uring              | everywhere; reports "unsupported" before 6.7 |
 
 ```sh
 make && make -C test && sudo modprobe tls && sudo ./test/run.sh

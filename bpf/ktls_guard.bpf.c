@@ -2,14 +2,19 @@
  *
  * kTLS starts with setsockopt(fd, SOL_TCP, TCP_ULP, "tls"), and every
  * later step (SOL_TLS options, kTLS send and receive) needs a socket
- * that has the "tls" upper layer protocol. Hosts do not use kTLS, so
- * refusing TCP_ULP removes the whole subsystem from reach of local
- * processes, which is the mitigation for page-cache-write bugs in kTLS
- * on kernels that are not patched yet.
+ * that has the "tls" upper layer protocol. Refusing TCP_ULP removes the
+ * whole subsystem from reach of local processes, which is the
+ * mitigation for page-cache-write bugs in kTLS on kernels that are not
+ * patched yet.
  *
  * The program is fmod_ret on security_socket_setsockopt(). Every
- * setsockopt path calls that hook before it reaches the protocol: the
- * native syscall, the 32-bit compat syscall, socketcall(), and io_uring.
+ * setsockopt path calls that hook before it reaches the protocol:
+ *
+ *   native syscall
+ *   32-bit compat syscall
+ *   socketcall()
+ *   io_uring
+ *
  * The verifier lets fmod_ret attach to any security_* function, so this
  * works whether or not "bpf" is in the boot-time LSM list. A cgroup
  * setsockopt program would be simpler to attach, but the kernel skips
