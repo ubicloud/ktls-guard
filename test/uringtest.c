@@ -4,6 +4,9 @@
  *   uringtest [uid]
  * Output: "ulp=<result>", "ok" or an errno name; "ulp=unsupported" if
  * the kernel has no io_uring setsockopt.
+ *
+ * Headers older than 6.7 lack the socket command, so the probe fills the
+ * 64-byte SQE itself, at the offsets of the 6.7+ uapi layout.
  */
 #include <errno.h>
 #include <linux/io_uring.h>
@@ -15,6 +18,9 @@
 #include <sys/socket.h>
 #include <sys/syscall.h>
 #include <unistd.h>
+
+#define SQE_OP_URING_CMD 46     /* IORING_OP_URING_CMD */
+#define SOCKET_OP_SETSOCKOPT 3  /* SOCKET_URING_OP_SETSOCKOPT */
 
 int main(int argc, char **argv)
 {
@@ -47,15 +53,18 @@ int main(int argc, char **argv)
 		return perror("mmap"), 2;
 
 	static char ulp[] = "tls";
-	struct io_uring_sqe *e = &sqes[0];
-	memset(e, 0, sizeof(*e));
-	e->opcode = IORING_OP_URING_CMD;
-	e->fd = c;
-	e->cmd_op = SOCKET_URING_OP_SETSOCKOPT;
-	e->level = 6;      /* SOL_TCP */
-	e->optname = 31;   /* TCP_ULP */
-	e->optval = (unsigned long)ulp;
-	e->optlen = sizeof(ulp);
+	unsigned char *e = (unsigned char *)&sqes[0];
+	unsigned int u32;
+	unsigned long long u64;
+
+	memset(e, 0, 64);
+	e[0] = SQE_OP_URING_CMD;
+	memcpy(e + 4, &c, 4);                            /* fd */
+	u32 = SOCKET_OP_SETSOCKOPT; memcpy(e + 8, &u32, 4);  /* cmd_op */
+	u32 = 6; memcpy(e + 16, &u32, 4);                /* level: SOL_TCP */
+	u32 = 31; memcpy(e + 20, &u32, 4);               /* optname: TCP_ULP */
+	u32 = sizeof(ulp); memcpy(e + 44, &u32, 4);      /* optlen */
+	u64 = (unsigned long)ulp; memcpy(e + 48, &u64, 8); /* optval */
 	((unsigned *)(sq + p.sq_off.array))[0] = 0;
 	__atomic_store_n((unsigned *)(sq + p.sq_off.tail), 1, __ATOMIC_RELEASE);
 	if (syscall(__NR_io_uring_enter, ring, 1, 1, IORING_ENTER_GETEVENTS, NULL, 0) < 0)
