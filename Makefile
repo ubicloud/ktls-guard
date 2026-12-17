@@ -9,7 +9,7 @@ OBJ   := ktls_guard.bpf.o
 
 CFLAGS := -O2 -g -Wall -Werror -target bpf \
 	-fdebug-prefix-map=$(CURDIR)=. -ffile-prefix-map=$(CURDIR)=. \
-	-I/usr/include/$(shell uname -m)-linux-gnu
+	-Ibpf/include
 
 all: ktls-guard
 

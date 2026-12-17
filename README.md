@@ -128,7 +128,7 @@ layout, and variables match what the loader expects.
 Tag a version to publish:
 
 ```sh
-git tag v0.1.0 && git push origin v0.1.0
+git tag -a v0.1.0 -m "ktls-guard v0.1.0" && git push origin v0.1.0
 ```
 
 `release.yml` runs goreleaser, which attaches these to the GitHub release:
@@ -144,6 +144,28 @@ Each archive holds the `ktls-guard` binary. The Ubicloud host provisioner
 from `checksums.txt`. Bumping `VERSION` and the digests rolls a new binary
 onto hosts. A release is immutable per tag, so a rollback is a repin of the
 previous tag.
+
+### Reproducible builds
+
+The same tag gives the same bytes on any build host, x86_64 or arm64:
+
+- `go.mod` pins the Go toolchain, and the release uses an exact goreleaser
+  version.
+- The BPF object is built with `-target bpf` and the `asm/` headers in
+  `bpf/include`, so it does not use the build host's architecture headers.
+  Source paths in the debug info are relative.
+- goreleaser builds with `-trimpath`, sets file times from the commit, and
+  sets archive owner, group, and modes to fixed values.
+
+After it publishes a release, `release.yml` builds the tag again on an
+x86_64 and an arm64 runner and compares each `checksums.txt` with the
+published one. To check a release yourself, with Go and clang-18 installed:
+
+```sh
+git checkout v0.1.0
+go run github.com/goreleaser/goreleaser/v2@v2.20.6 release --clean --skip=publish,announce
+gh release download v0.1.0 -p checksums.txt -O - | diff - dist/checksums.txt
+```
 
 ## Testing
 

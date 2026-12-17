@@ -18,9 +18,27 @@ builds:
       - -trimpath
     ldflags:
       - -s -w -X main.version={{ .Version }}
+    # Reproducible: the binary's mtime comes from the commit, not the clock.
+    mod_timestamp: "{{ .CommitTimestamp }}"
 
 archives:
-  - name_template: >-
+  # Reproducible: every file in the archive gets the commit's time and a
+  # fixed owner, not the checkout's.
+  - files:
+      - src: LICENSE
+        info: &fileinfo
+          owner: root
+          group: root
+          mode: 0644
+          mtime: "{{ .CommitDate }}"
+      - src: README.md
+        info: *fileinfo
+    builds_info:
+      owner: root
+      group: root
+      mode: 0755
+      mtime: "{{ .CommitDate }}"
+    name_template: >-
       {{ .ProjectName }}_
       {{- title .Os }}_
       {{- if eq .Arch "amd64" }}x86_64
